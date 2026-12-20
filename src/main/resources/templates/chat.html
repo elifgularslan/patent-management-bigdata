@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SWE 307 - Ollama Local LLM Chat (llama3.2)</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body { background-color: #0f172a; color: #f8fafc; font-family: 'Segoe UI', system-ui, sans-serif; }
+        .chat-container { max-width: 860px; margin: 0 auto; }
+        .chat-box {
+            height: 62vh;
+            overflow-y: auto;
+            background-color: #1e293b;
+            border-radius: 12px;
+            padding: 20px;
+            border: 1px solid #334155;
+        }
+        .msg-user {
+            background-color: #2563eb;
+            color: white;
+            border-radius: 14px 14px 2px 14px;
+            padding: 12px 16px;
+            max-width: 78%;
+            margin-left: auto;
+            margin-bottom: 14px;
+            white-space: pre-wrap;
+        }
+        .msg-bot {
+            background-color: #334155;
+            color: #f1f5f9;
+            border-radius: 14px 14px 14px 2px;
+            padding: 12px 16px;
+            max-width: 82%;
+            margin-right: auto;
+            margin-bottom: 14px;
+            white-space: pre-wrap;
+        }
+        .msg-meta { font-size: 0.72rem; color: #94a3b8; margin-top: 4px; }
+    </style>
+</head>
+<body>
+
+<!-- Üst Menü -->
+<nav class="navbar navbar-expand-lg navbar-dark bg-dark border-bottom border-secondary mb-4">
+    <div class="container">
+        <a class="navbar-brand fw-bold" href="/">SWE 307 Big Data Project #2 — Local LLM Chat</a>
+        <div class="d-flex gap-2">
+            <a href="/" class="btn btn-outline-light btn-sm fw-semibold">1. Sayfa: Patent &amp; JOIN Tablosu (MySQL + Redis + HDFS)</a>
+            <a href="/chat" class="btn btn-primary btn-sm fw-semibold">2. Sayfa: Ollama AI Chat (llama3.2)</a>
+        </div>
+    </div>
+</nav>
+
+<div class="container chat-container">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <div>
+            <h4 class="mb-0 fw-bold">🦙 Ollama Local LLM Sohbet Ekranı</h4>
+            <small class="text-secondary">
+                Sunucu: <code class="text-info" th:text="${ollamaUrl}"></code> |
+                Model: <span class="badge bg-success" th:text="${ollamaModel}"></span>
+            </small>
+        </div>
+        <div class="d-flex gap-2">
+            <button class="btn btn-outline-info btn-sm" onclick="fillPrompt('What is a patent certification and how does Hadoop HDFS help store patent documents?')">
+                Örnek Patent Sorusu
+            </button>
+            <button class="btn btn-outline-warning btn-sm" onclick="fillPrompt('Redis önbellekleme (caching) veri tabanı yanıt süresini nasıl hızlandırır? Kısa açıkla.')">
+                Örnek Redis Sorusu
+            </button>
+        </div>
+    </div>
+
+    <!-- Mesaj Kutusu -->
+    <div id="chatBox" class="chat-box shadow mb-3">
+        <div class="msg-bot">
+            Merhaba! Ben yerel bilgisayarınızda (Port 11434) çalışan <strong>Llama 3.2</strong> modeliyim. Patent yönetim sisteminiz, Big Data mimarisi veya istediğiniz herhangi bir konu hakkında bana soru sorabilirsiniz.
+            <div class="msg-meta">Ollama Server • llama3.2:latest</div>
+        </div>
+    </div>
+
+    <!-- Mesaj Gönderme Formu -->
+    <form id="chatForm" onsubmit="sendMessage(event)" class="d-flex gap-2">
+        <input type="text" id="promptInput" class="form-control form-control-lg bg-dark text-light border-secondary"
+               placeholder="Llama 3.2 modeline bir mesaj yazın..." required autocomplete="off"/>
+        <button type="submit" id="sendBtn" class="btn btn-primary btn-lg px-4 fw-bold">Gönder</button>
+    </form>
+</div>
+
+<script>
+    function fillPrompt(text) {
+        document.getElementById('promptInput').value = text;
+        document.getElementById('promptInput').focus();
+    }
+
+    async function sendMessage(e) {
+        e.preventDefault();
+        const input = document.getElementById('promptInput');
+        const btn = document.getElementById('sendBtn');
+        const chatBox = document.getElementById('chatBox');
+        const prompt = input.value.trim();
+        if (!prompt) return;
+
+        // Kullanıcı mesajını ekrana ekle
+        const userDiv = document.createElement('div');
+        userDiv.className = 'msg-user';
+        userDiv.textContent = prompt;
+        chatBox.appendChild(userDiv);
+
+        input.value = '';
+        btn.disabled = true;
+        btn.textContent = 'Bekleniyor...';
+
+        // Yükleniyor balonu
+        const loadingDiv = document.createElement('div');
+        loadingDiv.className = 'msg-bot';
+        loadingDiv.textContent = 'Llama 3.2 düşünüyor...';
+        chatBox.appendChild(loadingDiv);
+        chatBox.scrollTop = chatBox.scrollHeight;
+
+        try {
+            const response = await fetch('/api/chat', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ prompt: prompt })
+            });
+            const data = await response.json();
+            loadingDiv.textContent = data.reply;
+
+            const metaDiv = document.createElement('div');
+            metaDiv.className = 'msg-meta';
+            metaDiv.textContent = `${data.model} • Yanıt süresi: ${data.durationMs} ms`;
+            loadingDiv.appendChild(metaDiv);
+        } catch (err) {
+            loadingDiv.textContent = 'İstek gönderilirken hata oluştu: ' + err.message;
+        } finally {
+            btn.disabled = false;
+            btn.textContent = 'Gönder';
+            chatBox.scrollTop = chatBox.scrollHeight;
+        }
+    }
+</script>
+</body>
+</html>

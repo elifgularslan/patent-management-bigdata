@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SWE 307 - Patent Management (Redis + HDFS + MySQL)</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body { background-color: #f4f6f9; font-family: 'Segoe UI', system-ui, sans-serif; }
+        .navbar-brand { font-weight: 700; letter-spacing: 0.3px; }
+        .status-card { border-left: 5px solid #2563eb; border-radius: 10px; }
+        .cache-hit { border-left-color: #10b981 !important; background-color: #ecfdf5; }
+        .cache-miss { border-left-color: #f59e0b !important; background-color: #fffbeb; }
+        .hdfs-img { width: 110px; height: 68px; object-fit: cover; border-radius: 6px; border: 2px solid #cbd5e1; }
+        .hdfs-badge { font-size: 0.72rem; font-family: monospace; }
+        .table th { background-color: #1e293b; color: #fff; font-weight: 600; font-size: 0.88rem; }
+    </style>
+</head>
+<body>
+
+<!-- Üst Menü (2 Sayfa Arası Geçiş) -->
+<nav class="navbar navbar-expand-lg navbar-dark bg-dark shadow-sm mb-4">
+    <div class="container">
+        <a class="navbar-brand" href="/">SWE 307 Big Data Project #2 — DIMS #13 Patent Management</a>
+        <div class="d-flex gap-2">
+            <a href="/" class="btn btn-primary btn-sm fw-semibold">1. Sayfa: Patent &amp; JOIN Tablosu (MySQL + Redis + HDFS)</a>
+            <a href="/chat" class="btn btn-outline-light btn-sm fw-semibold">2. Sayfa: Ollama AI Chat (llama3.2)</a>
+        </div>
+    </div>
+</nav>
+
+<div class="container pb-5">
+
+    <!-- Bildirim Mesajları -->
+    <div th:if="${successMessage}" class="alert alert-success alert-dismissible fade show shadow-sm" role="alert">
+        <strong>Başarılı!</strong> <span th:text="${successMessage}"></span>
+        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    </div>
+    <div th:if="${errorMessage}" class="alert alert-danger alert-dismissible fade show shadow-sm" role="alert">
+        <strong>Hata!</strong> <span th:text="${errorMessage}"></span>
+        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    </div>
+
+    <!-- Redis Cache & MySQL Performans Gösterge Paneli -->
+    <div class="card shadow-sm mb-4 status-card"
+         th:classappend="${#strings.contains(lastDataSource, 'HIT')} ? 'cache-hit' : 'cache-miss'">
+        <div class="card-body">
+            <div class="row align-items-center">
+                <div class="col-md-8">
+                    <h5 class="card-title mb-1 fw-bold">
+                        Veri Kaynağı:
+                        <span class="badge"
+                              th:classappend="${#strings.contains(lastDataSource, 'HIT')} ? 'bg-success' : 'bg-warning text-dark'"
+                              th:text="${lastDataSource}"></span>
+                        <span class="badge bg-dark ms-2" th:text="${lastQueryTimeMs + ' ms'}"></span>
+                    </h5>
+                    <p class="mb-2 text-secondary small" th:text="${lastExplanation}"></p>
+                    <div class="d-flex flex-wrap gap-2 mt-2">
+                        <span class="badge" th:classappend="${isRedisCached} ? 'bg-success' : 'bg-secondary'">
+                            Redis (TCP 6379): <span th:text="${isRedisCached} ? 'Önbellekte Veri Var (Hazır)' : 'Boş (Evicted)'"></span>
+                        </span>
+                        <span class="badge" th:classappend="${isHdfsOnline} ? 'bg-primary' : 'bg-danger'">
+                            Hadoop HDFS (Port 9000): <span th:text="${isHdfsOnline} ? 'ONLINE (Aktif)' : 'OFFLINE (Yedek Görsel Modu)'"></span>
+                        </span>
+                    </div>
+                </div>
+                <div class="col-md-4 text-md-end mt-3 mt-md-0 d-flex flex-column gap-2">
+                    <a href="/" class="btn btn-success btn-sm fw-semibold">
+                        🔄 Sayfayı Yenile (READ -> Redis Cache HIT Göster)
+                    </a>
+                    <form action="/cache/clear" method="post" class="m-0">
+                        <button type="submit" class="btn btn-warning btn-sm fw-semibold w-100">
+                            🗑️ Redis Cache Temizle (Sonraki Okuma MySQL'den Gelir)
+                        </button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Hoca Sorusu 4a İçin Açıklama Kartı (When, Which and Why?) -->
+    <div class="card shadow-sm mb-4 border-0">
+        <div class="card-body py-2 px-3 bg-white rounded">
+            <small class="text-muted">
+                <strong>💡 Mimari Açıklama (Requirement 4a - When, Which &amp; Why?):</strong>
+                <strong>READ (Okuma):</strong> İlk sorguda (<em>Cache Miss</em>) <code>Authors ⋈ Certifications ⋈ Patents</code> JOIN sorgusu <strong>MySQL (TCP 3306)</strong> üzerinde çalışır ve sonuç <strong>Redis (TCP 6379)</strong> belleğine yazılır. Sonraki okumalarda (<em>Cache Hit</em>) MySQL'e gidilmeden doğrudan Redis RAM'den çok düşük gecikmeyle okunur.
+                <strong>CREATE / UPDATE / DELETE (Yazma):</strong> Veri bütünlüğü (ACID) için önce <strong>MySQL</strong>'e yazılır, ardından bayat veri (stale cache) oluşmaması için <strong>Redis önbelleği temizlenir (Cache Eviction)</strong>.
+                <strong>Görseller:</strong> Doğrudan <strong>Hadoop HDFS (Port 9000)</strong> üzerindeki <code>/patent_app/images/</code> dizininden okunur ve yazılır.
+            </small>
+        </div>
+    </div>
+
+    <!-- JOIN TABLOSU: Authors + Certifications + Patents -->
+    <div class="card shadow-sm mb-4">
+        <div class="card-header bg-white d-flex justify-content-between align-items-center py-3">
+            <div>
+                <h5 class="mb-0 fw-bold">📋 Patent Certifications Tablosu (SQL JOIN Sonucu)</h5>
+                <small class="text-muted">
+                    <code>SELECT * FROM certifications c JOIN authors a ON c.author_id = a.id JOIN patents p ON c.patent_id = p.id</code>
+                </small>
+            </div>
+            <button class="btn btn-primary btn-sm fw-semibold" data-bs-toggle="modal" data-bs-target="#createModal">
+                ➕ Yeni Patent &amp; Sertifika Ekle (Create + HDFS Upload)
+            </button>
+        </div>
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-hover table-striped align-middle mb-0">
+                    <thead>
+                    <tr>
+                        <th>Cert ID</th>
+                        <th>HDFS Görseli (Port 9000)</th>
+                        <th>Author (Yazar)</th>
+                        <th>Author Address</th>
+                        <th>Patent Title</th>
+                        <th>Patent Description</th>
+                        <th>Issue Date (Join)</th>
+                        <th>Duration (Yıl)</th>
+                        <th class="text-end">CRUD İşlemleri</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    <tr th:each="item : ${certifications}">
+                        <td class="fw-bold" th:text="${'#' + item.certificationId}"></td>
+                        <td>
+                            <a th:href="@{'/hdfs/file/' + ${item.imageName}}" target="_blank" title="HDFS'ten Tam Boyut Aç">
+                                <img th:src="@{'/hdfs/file/' + ${item.imageName}}" class="hdfs-img shadow-sm" alt="HDFS Image"/>
+                            </a>
+                            <div class="hdfs-badge text-primary mt-1" th:text="${'hdfs://' + item.imageName}"></div>
+                        </td>
+                        <td>
+                            <span class="fw-semibold" th:text="${item.authorName}"></span>
+                            <div class="small text-muted" th:text="${'Author ID: ' + item.authorId}"></div>
+                        </td>
+                        <td th:text="${item.authorAddress}"></td>
+                        <td>
+                            <span class="badge bg-info text-dark" th:text="${item.patentTitle}"></span>
+                            <div class="small text-muted" th:text="${'Patent ID: ' + item.patentId}"></div>
+                        </td>
+                        <td th:text="${item.patentDescription}"></td>
+                        <td th:text="${item.issueDate}"></td>
+                        <td>
+                            <span class="badge bg-secondary" th:text="${item.duration + ' Yıl'}"></span>
+                        </td>
+                        <td class="text-end">
+                            <div class="d-flex justify-content-end gap-1">
+                                <button type="button"
+                                        class="btn btn-outline-primary btn-sm"
+                                        data-bs-toggle="modal"
+                                        th:data-bs-target="${'#editModal-' + item.certificationId}">
+                                    Düzenle
+                                </button>
+                                <form th:action="@{'/certifications/delete/' + ${item.certificationId}}" method="post" class="m-0">
+                                    <button type="submit" class="btn btn-outline-danger btn-sm"
+                                            onclick="return confirm('Bu kaydı MySQL\'den silmek ve Redis önbelleğini sıfırlamak istediğinize emin misiniz?')">
+                                        Sil
+                                    </button>
+                                </form>
+                            </div>
+
+                            <!-- UPDATE MODAL -->
+                            <div class="modal fade text-start" th:id="${'editModal-' + item.certificationId}" tabindex="-1">
+                                <div class="modal-dialog">
+                                    <div class="modal-content">
+                                        <form action="/certifications/update" method="post" enctype="multipart/form-data">
+                                            <div class="modal-header">
+                                                <h5 class="modal-title fw-bold" th:text="${'Kaydı Güncelle (#' + item.certificationId + ')'}"></h5>
+                                                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                                            </div>
+                                            <div class="modal-body">
+                                                <input type="hidden" name="certificationId" th:value="${item.certificationId}"/>
+                                                <div class="mb-2">
+                                                    <label class="form-label small fw-bold">Author Name (VARCHAR 16)</label>
+                                                    <input type="text" name="authorName" maxlength="16" class="form-control" th:value="${item.authorName}" required/>
+                                                </div>
+                                                <div class="mb-2">
+                                                    <label class="form-label small fw-bold">Author Address (VARCHAR 32)</label>
+                                                    <input type="text" name="authorAddress" maxlength="32" class="form-control" th:value="${item.authorAddress}" required/>
+                                                </div>
+                                                <div class="mb-2">
+                                                    <label class="form-label small fw-bold">Patent Title (VARCHAR 32)</label>
+                                                    <input type="text" name="patentTitle" maxlength="32" class="form-control" th:value="${item.patentTitle}" required/>
+                                                </div>
+                                                <div class="mb-2">
+                                                    <label class="form-label small fw-bold">Patent Description (VARCHAR 64)</label>
+                                                    <input type="text" name="patentDescription" maxlength="64" class="form-control" th:value="${item.patentDescription}" required/>
+                                                </div>
+                                                <div class="row">
+                                                    <div class="col-6 mb-2">
+                                                        <label class="form-label small fw-bold">Issue Date</label>
+                                                        <input type="date" name="issueDate" class="form-control" th:value="${item.issueDate}" required/>
+                                                    </div>
+                                                    <div class="col-6 mb-2">
+                                                        <label class="form-label small fw-bold">Duration (Year)</label>
+                                                        <input type="number" name="duration" class="form-control" th:value="${item.duration}" required/>
+                                                    </div>
+                                                </div>
+                                                <div class="mb-2">
+                                                    <label class="form-label small fw-bold">Yeni HDFS Görseli (İsteğe Bağlı)</label>
+                                                    <input type="file" name="imageFile" class="form-control" accept="image/*"/>
+                                                </div>
+                                            </div>
+                                            <div class="modal-footer">
+                                                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">İptal</button>
+                                                <button type="submit" class="btn btn-primary btn-sm">MySQL'de Güncelle &amp; Redis'i Yenile</button>
+                                            </div>
+                                        </form>
+                                    </div>
+                                </div>
+                            </div>
+                            <!-- /UPDATE MODAL -->
+                        </td>
+                    </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- CREATE MODAL -->
+<div class="modal fade" id="createModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form action="/certifications/create" method="post" enctype="multipart/form-data">
+                <div class="modal-header bg-primary text-white">
+                    <h5 class="modal-title fw-bold">Yeni Patent Sertifikası Ekle (MySQL + HDFS + Redis)</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-2">
+                        <label class="form-label small fw-bold">Author Name (VARCHAR 16)</label>
+                        <input type="text" name="authorName" maxlength="16" class="form-control" placeholder="Örn: Zeynep Aksoy" required/>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small fw-bold">Author Address (VARCHAR 32)</label>
+                        <input type="text" name="authorAddress" maxlength="32" class="form-control" placeholder="Örn: Bursa, Turkiye" required/>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small fw-bold">Patent Title (VARCHAR 32)</label>
+                        <input type="text" name="patentTitle" maxlength="32" class="form-control" placeholder="Örn: Drone Battery Pack" required/>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small fw-bold">Patent Description (VARCHAR 64)</label>
+                        <input type="text" name="patentDescription" maxlength="64" class="form-control" placeholder="Örn: High density solid-state battery" required/>
+                    </div>
+                    <div class="row">
+                        <div class="col-6 mb-2">
+                            <label class="form-label small fw-bold">Certification Issue Date</label>
+                            <input type="date" name="issueDate" class="form-control" value="2026-10-20" required/>
+                        </div>
+                        <div class="col-6 mb-2">
+                            <label class="form-label small fw-bold">Duration (in Year)</label>
+                            <input type="number" name="duration" class="form-control" value="10" min="1" max="50" required/>
+                        </div>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small fw-bold">Patent Görseli / Dosyası (Hadoop HDFS'e Yüklenecek)</label>
+                        <input type="file" name="imageFile" class="form-control" accept="image/*"/>
+                        <div class="form-text">Yüklenen dosya doğrudan <code>hdfs://localhost:9000/patent_app/images/</code> dizinine kaydedilir.</div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">İptal</button>
+                    <button type="submit" class="btn btn-primary btn-sm fw-bold">Kaydet (MySQL + HDFS)</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>
